@@ -1,138 +1,74 @@
-# 🚀 Terraform & Packer: Immutable Minecraft Server Platform
+# Terraform + Packer: Minecraft server on AWS
 
-This project implements a fully automated, scalable, and secure Minecraft server platform on AWS using **Infrastructure as Code (IaC)** principles.
+A PaperMC 1.21.10 server on EC2, built as a golden AMI with Packer and deployed with Terraform.
 
-The goal is to demonstrate a robust process for managing an **Immutable Infrastructure** architecture.
+## What it does
 
----
+- **Packer** builds an Ubuntu 20.04 AMI with Java 21, PaperMC and a systemd service that starts on boot.
+- **Terraform** creates the VPC, public and private subnets, internet gateway, security group, SSH key and EC2 instance.
+- **Elastic IP** keeps the server address the same when the instance is replaced.
+- **SSH** is open to a single address: by default the public IPv4 of the machine running Terraform. Minecraft (25565) is open to everyone.
 
-## ⚡ Quick Start Flow
+## Limitations
 
-1.  **Configure:** Open `packer/minecraft.json` and set your `aws_profile`.
-2.  **Build AMI:** Create the Golden AMI containing the server software.
-    ```bash
-    cd packer && packer build minecraft.json
-    ```
-3.  **Setup Backend:** Create the remote S3 bucket for state.
-    ```bash
-    cd .. && terraform init && terraform apply -auto-approve
-    ```
-4.  **Deploy Infra:** Deploy the EC2 instance and network resources.
-    ```bash
-    terraform init && terraform apply -auto-approve
-    ```
+- The world is stored on the instance disk. **Replacing the instance (for example, with a new AMI) deletes it**, so copy `/minecraft` off the server first.
+- Replacing the instance disconnects the players.
+- State is local by default. It contains the private SSH key, so never commit it.
 
----
+## Requirements
 
-## 💡 Key Features & Technologies
+Terraform 1.6+, Packer 1.7+ and an AWS CLI profile.
 
-This solution demonstrates expertise in the following areas:
+## Deploy
 
-### Infrastructure as Code & State Management
-* **Terraform (IaC):** Manages the entire AWS infrastructure (VPC, Networking, EIP, Security Groups).
-* **S3 Backend:** Remote state storage is configured using an encrypted S3 bucket.
-* **Elastic IP (EIP):** Ensures the server has a **permanent, static IP address**, allowing players to connect without relying on dynamic DNS.
+1. Set `aws_profile` in `packer/minecraft.json`, then build the image and note the AMI ID:
+   ```bash
+   cd packer
+   packer plugins install github.com/hashicorp/amazon
+   packer build minecraft.json
+   cd ..
+   ```
+2. Create `terraform.tfvars`:
+   ```hcl
+   region  = "us-west-1"
+   profile = "YOUR_AWS_PROFILE_NAME"
+   ami_id  = "ami-..."
+   ```
+3. Change the bucket name in `s3bucket.tf` (S3 names are globally unique), then deploy:
+   ```bash
+   terraform init
+   terraform apply
+   ```
 
-### Immutable Infrastructure
-* **Packer:** Used to build a **"Golden AMI"** (Amazon Machine Image) that contains the pre-installed Java runtime, Minecraft server software, and systemd service configuration.
-    * **Template Path:** The Packer configuration is located at `packer/minecraft.json`.
-* **World Persistence:** The Minecraft world is automatically backed up to S3. **World survives destroy — automatically restored from S3.**
-* **Zero-Downtime Updates:** Any server update (e.g., changing the Minecraft version in the Packer template) triggers the creation of a brand new EC2 instance from the new AMI before destroying the old one.
+The `public_ip` output is the server address, and `ssh_command` is ready to paste.
 
-### Automation & Local Tools
-* **Local Automation:** Terraform uses `local-exec` to automatically update the local `~/.ssh/config` file with the EIP and SSH key path, simplifying server access.
+## Remote state (optional)
 
----
+`s3bucket.tf` creates a versioned private bucket for state. After the first apply, copy `backend.tf.example` to `backend.tf`, fill it in and run `terraform init -migrate-state`.
 
-## 🛠️ Prerequisites
+## Update the server
 
-* An AWS account with **SSO or configured profile**.
-* **Terraform** ($\ge 1.0$) and **Packer** ($\ge 1.7$) installed locally.
-* AWS CLI configured with a **named profile** (e.g., `my-dev-profile`).
-* **IAM Role/User for Packer:** The AWS profile used by Packer must have permissions to create EC2 instances, AMIs, and manage necessary resources. **This profile name must be set by the user** in the `aws_profile` variable within the Packer template (`packer/minecraft.json`).
+Edit `packer/minecraft.json`, build a new AMI, back up the world, set the new `ami_id` and run `terraform apply`. Terraform starts the new instance, moves the Elastic IP to it and removes the old one.
 
----
+## Roadmap
 
-## 🚀 Deployment Instructions
+- World on a separate EBS volume that survives replacement
+- Scheduled world backups to S3
 
-### 1. Build the Golden AMI with Packer
+## Screenshots
 
-Before deploying the EC2 instance, you must build the initial **"Golden AMI"** using Packer.
+Packer build:
 
-1.  Navigate to the Packer directory:
-    ```bash
-    cd packer
-    ```
-2.  **Set your AWS Profile:** Open `minecraft.json` and set your desired AWS CLI profile name in the `aws_profile` variable:
-    ```json
-    "aws_profile": "YOUR_AWS_PROFILE_NAME"
-    ```
-    *(**Note:** Replace `YOUR_AWS_PROFILE_NAME` with the name of your configured AWS CLI profile, e.g., `my-dev-profile`)*
-3.  Build the AMI:
-    ```bash
-    packer build minecraft.json
-    ```
-4.  Return to the root directory:
-    ```bash
-    cd ..
-    ```
+<img width="1131" height="562" alt="image" src="https://github.com/user-attachments/assets/065dbbb8-1248-44da-80fb-d5776f37952f" />
 
-### 2. Initialize Backend Resources (Local State)
+Terraform apply:
 
-To successfully initialize your local state and prepare the remote S3 bucket for migration:
+<img width="1345" height="544" alt="image" src="https://github.com/user-attachments/assets/a1b2fa52-cec9-4a2c-b983-2554f7fb38ab" />
 
-1.  **Temporarily comment out** the `backend "s3"` block in `backend.tf`.
-2.  Run the initial setup to create the remote state bucket:
-    ```bash
-    terraform init
-    terraform apply -auto-approve
-    ```
-
-### 3. Migrate State to S3 Backend
-
-1.  **Uncomment** the `backend "s3"` block in `backend.tf`. Ensure the `profile` is set correctly.
-2.  Run the initialization command. Terraform will detect the change and prompt you to migrate the state to the S3 backend. Confirm the migration when prompted.
-    ```bash
-    terraform init
-    ```
-
-### 4. Deploy the Infrastructure with Terraform
-
-Now that the AMI is built and the state is configured, deploy the EC2 instance and all supporting infrastructure.
-
-1.  Initialize and apply the configuration:
-    ```bash
-    terraform init
-    terraform apply -auto-approve
-    ```
-    *(**Note:** The output will display a Public IP (often labeled as `ssh_ip`). **This is your permanent, static Minecraft server connection address.**)*
-
----
-
-## 🔁 Updating the Server (Immutable Approach)
-
-To update the server (e.g., change the Minecraft version or server configuration):
-
-1.  **Update Packer Template:** Modify the configuration in `packer/minecraft.json`.
-2.  **Rebuild AMI:** Run the Packer build command again (from step 1 above) to create a new AMI.
-3.  **Redeploy with Terraform:** Run `terraform apply` again. Terraform will detect the new AMI ID and perform a **replacement** of the EC2 instance, implementing a zero-downtime update.
-
----
-
-## 📸 Screenshots
-
-To fully document the deployment, include the following screenshots in this section:
-
-* Packer build output showing the **AMI ID** created.
-* <img width="1131" height="562" alt="image" src="https://github.com/user-attachments/assets/065dbbb8-1248-44da-80fb-d5776f37952f" />
-* **Terraform Apply Output:** Screenshot(s) of the command `cd .. && terraform init && terraform apply -auto-approve` (or similar sequences) showing the **prompt for state migration**, and the creation of **S3 Bucket resources (initial setup)** and the **EC2 instance/network (final deployment), including the server's connection IP.**
-* <img width="1345" height="544" alt="image" src="https://github.com/user-attachments/assets/a1b2fa52-cec9-4a2c-b983-2554f7fb38ab" />
-
----
-
-## 🧹 Cleanup
-
-To destroy all AWS resources created by Terraform:
+## Cleanup
 
 ```bash
-terraform destroy -auto-approve
+terraform destroy
+```
+
+The AMI and its snapshot are created by Packer, so remove them separately.

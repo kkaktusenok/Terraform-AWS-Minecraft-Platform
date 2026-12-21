@@ -1,34 +1,10 @@
-# security-groups.tf
-
-# Используем специальный эндпоинт, который отдаёт ТОЛЬКО IP (без HTML)
+# IPv4 of the machine running Terraform, used when ssh_allowed_cidr is not set
 data "http" "myip" {
-  url = "https://ifconfig.me/ip" # ← вот эта стовая магия
-  # альтернативы на случай, если и этот сломается:
-  # url = "https://api.ipify.org"
-  # url = "https://checkip.amazonaws.com"
+  url = "https://checkip.amazonaws.com"
 }
 
-resource "aws_security_group" "ssh" {
-  name   = "${local.name}-ssh"
-  vpc_id = aws_vpc.main_vpc.id
-
-  ingress {
-    from_port = 22
-    to_port   = 22
-    protocol  = "tcp"
-    # chomp убирает \n в конце, теперь точно чистый IP
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "SSH only from my current IP"
-  }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = merge(local.tags, { Name = "${local.name}-sg-ssh" })
+locals {
+  ssh_cidr = coalesce(var.ssh_allowed_cidr, "${chomp(data.http.myip.response_body)}/32")
 }
 
 resource "aws_security_group" "minecraft" {
@@ -37,11 +13,11 @@ resource "aws_security_group" "minecraft" {
   vpc_id      = aws_vpc.main_vpc.id
 
   ingress {
-    description = "SSH from internet"
+    description = "SSH from one address only"
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [local.ssh_cidr]
   }
 
   ingress {
